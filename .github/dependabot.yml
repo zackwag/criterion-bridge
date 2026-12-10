@@ -1,15 +1,12 @@
 version: 2
 updates:
-  # Keeps the workflows' actions current. Add an entry per package
-  # ecosystem the repo uses (gomod, pip, npm, docker, ...).
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    commit-message:
-      prefix: "ci"
-      include: "scope"
-
+  # Commit prefixes follow release impact: release-please cuts a release for
+  # chore, but not for ci. The Docker base image ships in the released image,
+  # so it releases; workflow actions don't.
+  #
+  # Minor and patch updates are grouped per ecosystem, so a week's updates run
+  # CI once per group rather than once per package. Major updates still get
+  # their own PR.
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
@@ -17,3 +14,17 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
