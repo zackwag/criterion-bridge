@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -23,10 +24,12 @@ type fakeCriterion struct {
 	password   string // the account's password
 	formFields bool   // the post-login form asks for input
 	noForm     bool   // no post-login form at all
+	emailError string // the error code the email step shows again with, if any
 
 	mu          sync.Mutex
 	jwLookups   map[string]int // JW Player media lookups by ID
 	tmdbQueries map[string]int // TMDB searches by "title|year"
+	emailHit    int
 	passwordHit int
 	signIns     int
 	submissions []map[string]any
@@ -45,6 +48,15 @@ func (f *fakeCriterion) handler() http.Handler {
 	mux.HandleFunc("POST /u/login/identifier", func(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("state") != "s1" || r.FormValue("username") != "me@example.com" {
 			http.Error(w, "bad email step", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.emailHit++
+		f.mu.Unlock()
+		if f.emailError != "" {
+			w.WriteHeader(http.StatusBadRequest) // Auth0 shows the email step again
+			page(w, "s1")
+			_, _ = io.WriteString(w, `<span id="error-element-username" data-error-code="`+f.emailError+`">`)
 			return
 		}
 		http.Redirect(w, r, "/u/login/password?state=s2", http.StatusFound)
@@ -264,6 +276,63 @@ func TestWrongPasswordIsNotRetried(t *testing.T) {
 	if !errors.Is(c.failErr, errBadCredentials) {
 		t.Errorf("failure = %v, want errBadCredentials", c.failErr)
 	}
+}
+
+func TestRejectedEmail(t *testing.T) {
+	for _, tc := range []struct {
+		code, want string
+		hits       int // email steps after a second tune past retryAfter
+	}{
+		{"invalid-email-format", "CRITERION_EMAIL for a typo", 1},
+		{"invalid-captcha", "(invalid-captcha)", 2},
+	} {
+		f, c, srv := newBridge(t, &fakeCriterion{password: "right", emailError: tc.code}, "right")
+		resp, err := http.Get(srv.URL + "/play")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(b), tc.want) {
+			t.Errorf("%s: /play = %d %q, want a 503 saying %q", tc.code, resp.StatusCode, b, tc.want)
+		}
+		c.failed = time.Now().Add(-retryAfter)
+		play(t, srv)
+		if f.emailHit != tc.hits {
+			t.Errorf("%s: email step was tried %d times, want %d", tc.code, f.emailHit, tc.hits)
+		}
+	}
+}
+
+func TestPlaylistFlagsAFailingChannel(t *testing.T) {
+	f, c, srv := newBridge(t, &fakeCriterion{password: "right", formFields: true}, "right")
+	check := func(when string, flagged bool) {
+		t.Helper()
+		resp, err := http.Get(srv.URL + "/playlist.m3u")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		m3u := string(b)
+		if strings.Contains(m3u, ",⚠ "+channelName+"\n") != flagged || !strings.Contains(m3u, `channel-id="`+channelID+`"`) {
+			t.Errorf("%s: want flagged = %v with the same channel-id:\n%s", when, flagged, m3u)
+		}
+	}
+	check("before any tune", false)
+	play(t, srv)
+	check("after a failed tune", true)
+	f.formFields = false
+	c.failed = time.Now().Add(-retryAfter)
+	play(t, srv)
+	check("after it recovers", false)
+
+	// A tune that hangs up while asking for the stream isn't a failure.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/play", nil)
+	srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+	check("after a hung-up tune", false)
 }
 
 func TestFailedSignInBacksOff(t *testing.T) {
