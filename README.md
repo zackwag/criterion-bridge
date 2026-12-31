@@ -77,11 +77,11 @@ The bridge doesn't sign in until the channel is first tuned. It then signs in to
 
 It's careful not to hammer Criterion's login, which could get your account locked:
 
-- If Criterion rejects your email or password, it doesn't try again until you fix them and restart it.
+- If Criterion rejects your password or says your email isn't a valid address, it doesn't try again until you fix it and restart it.
 - After any other sign-in failure, it waits 30 minutes before trying again.
 - It can't complete two-factor authentication. If your account uses it, the bridge reports that and stops.
 
-When sign-in isn't working, tuning the channel fails and the bridge's log says why.
+When a tune fails, `/play` returns a 503 that says why, and so does the bridge's log. The channel's name in the playlist also gets a `⚠` in front until a tune works again or the bridge restarts. Channels shows that the next time it refreshes the playlist.
 
 ## Endpoints
 

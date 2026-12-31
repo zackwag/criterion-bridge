@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,16 +26,22 @@ const sessionFor = 25 * 24 * time.Hour
 
 // retryAfter is how long the bridge waits after a failed sign-in before
 // trying again, so a broken sign-in can't hammer Criterion's login and get
-// the account locked. A rejected email and password isn't retried at all.
+// the account locked. A rejected email or password isn't retried at all.
 const retryAfter = 30 * time.Minute
 
 // errBadCredentials means Criterion's login showed the password step again.
 var errBadCredentials = errors.New("sign-in rejected: check CRITERION_EMAIL and CRITERION_PASSWORD, then restart the bridge")
 
+// errBadEmail means Criterion's login said the email isn't a valid address.
+var errBadEmail = errors.New("criterion says the email isn't a valid address: check CRITERION_EMAIL for a typo, then restart the bridge")
+
 var errUnauthorized = errors.New("criterion answered 401")
 
 // errNotFound is doJSON's error for a 404.
 var errNotFound = errors.New("404 Not Found")
+
+// errorCode matches the reason Auth0's login gives when it shows a step again.
+var errorCode = regexp.MustCompile(`data-error-code="([^"]+)"`)
 
 var stateField = regexp.MustCompile(`name="state"[^>]*?value="([^"]*)"`)
 
@@ -53,6 +60,10 @@ type client struct {
 	signedIn time.Time
 	failed   time.Time
 	failErr  error
+
+	// failing is whether the last tune failed. It's outside mu so the
+	// playlist doesn't wait for a sign-in.
+	failing atomic.Bool
 }
 
 // streamURL returns the live stream's HLS URL, signing in first if needed.
@@ -86,7 +97,7 @@ func (c *client) streamURL(ctx context.Context) (string, error) {
 // as a failed sign-in.
 func (c *client) signIn(ctx context.Context) error {
 	if c.failErr != nil {
-		if errors.Is(c.failErr, errBadCredentials) {
+		if errors.Is(c.failErr, errBadCredentials) || errors.Is(c.failErr, errBadEmail) {
 			return c.failErr
 		}
 		if wait := retryAfter - time.Since(c.failed); wait > 0 {
@@ -130,6 +141,16 @@ func (c *client) attemptSignIn(ctx context.Context) (*http.Client, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("email step: %w", err)
+	}
+	if strings.HasSuffix(p.url.Path, "/u/login/identifier") {
+		reason := "no reason given"
+		if m := errorCode.FindStringSubmatch(p.body); m != nil {
+			reason = m[1]
+		}
+		if reason == "invalid-email-format" {
+			return nil, errBadEmail
+		}
+		return nil, fmt.Errorf("criterion's login didn't accept the email step (%s): check CRITERION_EMAIL, and try signing in at criterionchannel.com", reason)
 	}
 	if !strings.HasSuffix(p.url.Path, "/u/login/password") {
 		return nil, fmt.Errorf("expected the password step after the email, got %s", p.url.Path)

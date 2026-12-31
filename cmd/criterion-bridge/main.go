@@ -150,9 +150,13 @@ func handler(c *client, g *guide, logger *slog.Logger) http.Handler {
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("GET /playlist.m3u", func(w http.ResponseWriter, r *http.Request) {
+		name := channelName
+		if c.failing.Load() {
+			name = "⚠ " + name
+		}
 		w.Header().Set("Content-Type", "audio/x-mpegurl")
 		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 channel-id=%q tvg-id=%q tvg-name=%q tvg-logo=%q,%s\nhttp://%s/play\n",
-			channelID, channelID, channelName, channelLogo, channelName, r.Host)
+			channelID, channelID, name, channelLogo, name, r.Host)
 	})
 	mux.HandleFunc("GET /guide.xml", func(w http.ResponseWriter, r *http.Request) {
 		b, err := g.get(r.Context())
@@ -169,10 +173,15 @@ func handler(c *client, g *guide, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /play", func(w http.ResponseWriter, r *http.Request) {
 		u, err := c.streamURL(r.Context())
 		if err != nil {
+			// A tune that hung up says nothing about the stream.
+			if !errors.Is(err, context.Canceled) {
+				c.failing.Store(true)
+			}
 			logger.Error("play", "err", err)
-			http.Error(w, "couldn't get the Criterion 24/7 stream; see the bridge's log", http.StatusServiceUnavailable)
+			http.Error(w, "couldn't get the Criterion 24/7 stream: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		c.failing.Store(false)
 		http.Redirect(w, r, u, http.StatusFound)
 	})
 	return mux
