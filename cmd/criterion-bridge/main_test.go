@@ -32,6 +32,7 @@ type fakeCriterion struct {
 	emailHit    int
 	passwordHit int
 	signIns     int
+	playbacks   int
 	submissions []map[string]any
 	session     string // the currently valid __session
 }
@@ -135,6 +136,7 @@ func (f *fakeCriterion) handler() http.Handler {
 	mux.HandleFunc("GET /api/playback/1emmgvqX", func(w http.ResponseWriter, r *http.Request) {
 		ck, err := r.Cookie("__session")
 		f.mu.Lock()
+		f.playbacks++
 		ok := err == nil && ck.Value == f.session && f.session != ""
 		f.mu.Unlock()
 		if !ok {
@@ -333,6 +335,40 @@ func TestPlaylistFlagsAFailingChannel(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/play", nil)
 	srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
 	check("after a hung-up tune", false)
+}
+
+func TestWatchChecksWithoutATune(t *testing.T) {
+	watchUntil := func(c *client, done func() bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() {
+			c.watch(ctx, 0, time.Millisecond)
+			close(stopped)
+		}()
+		for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Error("timed out waiting for a check")
+				break
+			}
+		}
+		cancel()
+		<-stopped
+	}
+
+	f, c, _ := newBridge(t, &fakeCriterion{password: "right"}, "right")
+	c.failing.Store(true)
+	watchUntil(c, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.playbacks >= 3
+	})
+	if c.failing.Load() || f.signIns != 1 {
+		t.Errorf("after working checks: failing = %v with %d sign-ins, want false with 1", c.failing.Load(), f.signIns)
+	}
+
+	_, c, _ = newBridge(t, &fakeCriterion{password: "right"}, "wrong")
+	watchUntil(c, c.failing.Load)
 }
 
 func TestFailedSignInBacksOff(t *testing.T) {

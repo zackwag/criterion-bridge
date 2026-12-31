@@ -126,10 +126,11 @@ func run(logger *slog.Logger) error {
 	}
 	errc := make(chan error, 1)
 	go func() {
-		// Sign-in waits for the first tune, so starting up contacts nothing.
 		logger.Info("serving", "addr", listenAddr, "version", version)
 		errc <- srv.ListenAndServe()
 	}()
+
+	go c.watch(ctx, firstCheck, checkEvery)
 
 	select {
 	case err := <-errc:
@@ -171,17 +172,12 @@ func handler(c *client, g *guide, logger *slog.Logger) http.Handler {
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /play", func(w http.ResponseWriter, r *http.Request) {
-		u, err := c.streamURL(r.Context())
+		u, err := c.tune(r.Context())
 		if err != nil {
-			// A tune that hung up says nothing about the stream.
-			if !errors.Is(err, context.Canceled) {
-				c.failing.Store(true)
-			}
 			logger.Error("play", "err", err)
 			http.Error(w, "couldn't get the Criterion 24/7 stream: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		c.failing.Store(false)
 		http.Redirect(w, r, u, http.StatusFound)
 	})
 	return mux

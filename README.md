@@ -73,7 +73,9 @@ Posters come from [The Movie Database (TMDB)](https://www.themoviedb.org/). This
 
 ## How sign-in works
 
-The bridge doesn't sign in until the channel is first tuned. It then signs in to Criterion's login page with your email and password and keeps the session for 25 days (Criterion's sessions last 30). If Criterion ends the session early, the next tune signs in again.
+The bridge signs in a minute after it starts, or when the channel is first tuned if that's sooner. It signs in to Criterion's login page with your email and password and keeps the session for 25 days (Criterion's sessions last 30). If Criterion ends the session early, the next tune or check signs in again.
+
+Every 6 hours it checks that Criterion will still give it the stream, so a problem shows up before you tune. `/healthz` doesn't depend on that check: restarting the container won't fix a sign-in, and would only repeat it.
 
 It's careful not to hammer Criterion's login, which could get your account locked:
 
@@ -81,7 +83,7 @@ It's careful not to hammer Criterion's login, which could get your account locke
 - After any other sign-in failure, it waits 30 minutes before trying again.
 - It can't complete two-factor authentication. If your account uses it, the bridge reports that and stops.
 
-When a tune fails, `/play` returns a 503 that says why, and so does the bridge's log. The channel's name in the playlist also gets a `⚠` in front until a tune works again or the bridge restarts. Channels shows that the next time it refreshes the playlist.
+When a tune or check fails, the bridge's log says why. `/play` returns a 503 with the reason too. The channel's name in the playlist also gets a `⚠` in front until a tune or check works again or the bridge restarts. Channels shows that the next time it refreshes the playlist.
 
 ## Endpoints
 
