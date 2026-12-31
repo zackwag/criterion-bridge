@@ -29,6 +29,14 @@ const sessionFor = 25 * 24 * time.Hour
 // the account locked. A rejected email or password isn't retried at all.
 const retryAfter = 30 * time.Minute
 
+// checkEvery is how often the bridge checks the stream without being tuned,
+// and firstCheck is how long after starting. The wait lets the network come
+// up after a reboot, since a failed sign-in holds off tunes for retryAfter.
+const (
+	checkEvery = 6 * time.Hour
+	firstCheck = time.Minute
+)
+
 // errBadCredentials means Criterion's login showed the password step again.
 var errBadCredentials = errors.New("sign-in rejected: check CRITERION_EMAIL and CRITERION_PASSWORD, then restart the bridge")
 
@@ -61,9 +69,34 @@ type client struct {
 	failed   time.Time
 	failErr  error
 
-	// failing is whether the last tune failed. It's outside mu so the
+	// failing is whether the last tune or check failed. It's outside mu so the
 	// playlist doesn't wait for a sign-in.
 	failing atomic.Bool
+}
+
+// watch checks the stream after first, then every interval until ctx ends, so
+// a broken sign-in or lapsed subscription is flagged before anyone tunes.
+func (c *client) watch(ctx context.Context, first, every time.Duration) {
+	for wait := first; ; wait = every {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if _, err := c.tune(ctx); err != nil {
+			c.logger.Error("check", "err", err)
+		}
+	}
+}
+
+// tune is streamURL, keeping track of whether it's failing.
+func (c *client) tune(ctx context.Context) (string, error) {
+	u, err := c.streamURL(ctx)
+	// A request that hung up says nothing about the stream.
+	if !errors.Is(err, context.Canceled) {
+		c.failing.Store(err != nil)
+	}
+	return u, err
 }
 
 // streamURL returns the live stream's HLS URL, signing in first if needed.
