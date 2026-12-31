@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/zackwag/criterion-bridge/compare/v0.6.0...v0.7.0) (2026-12-31)
+
+
+### Features
+
+* check the stream periodically ([#26](https://github.com/zackwag/criterion-bridge/issues/26)) ([f446a45](https://github.com/zackwag/criterion-bridge/commit/f446a45b7d65e26fb8e6df5de82d724373e9a746))
+* give clearer errors and flag a failing channel ([#24](https://github.com/zackwag/criterion-bridge/issues/24)) ([976bf0f](https://github.com/zackwag/criterion-bridge/commit/976bf0fee0dda576e4f406381ac83945fcc13e13))
+
 ## [0.6.0](https://github.com/zackwag/criterion-bridge/compare/v0.5.0...v0.6.0) (2026-11-27)
 
 
